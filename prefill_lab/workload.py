@@ -3,15 +3,22 @@
 Generates reproducible Poisson arrival traces across three regimes:
 - short: interactive short-prompt assistant turns (low prefill, short-medium output)
 - long:  long-context document/history turns (heavy prefill)
-- mixed: realistic assistant traffic where ~20% long prompts collide with ~80% short turns
+- mixed: realistic assistant traffic where ~25% long prompts collide with ~75% short turns
+
+Supports an optional real tokenizer callback so cross-language prompt lengths
+(English, Hindi, Tamil, Hinglish, Japanese, Spanish) are calibrated in true model
+tokens rather than a Latin-biased character heuristic.
 
 All prompts are 100% synthetic and public.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import random
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from typing import Literal
 
 Regime = Literal["short", "long", "mixed"]
@@ -78,6 +85,17 @@ LONG_DOCUMENT_PARAGRAPHS: list[tuple[str, str]] = [
     ),
 ]
 
+# Approximate chars-per-token priors by script family when no real HF tokenizer is supplied.
+# Indic scripts tokenize into significantly more BPE tokens per character than Latin text.
+_CHARS_PER_TOKEN_BY_LANG: dict[str, float] = {
+    "en": 4.0,
+    "es": 3.8,
+    "hinglish": 3.6,
+    "ja": 1.6,
+    "hi": 1.5,
+    "ta": 1.3,
+}
+
 
 @dataclass(frozen=True)
 class WorkloadItem:
@@ -90,17 +108,30 @@ class WorkloadItem:
     max_tokens: int
 
 
-def _estimate_tokens(text: str) -> int:
-    # Rough multilingual token proxy (~3.2 chars/token average across Latin + Indic/CJK scripts).
-    return max(1, int(len(text) / 3.2))
+def estimate_tokens_script_aware(text: str, language: str = "en") -> int:
+    """Fallback token estimator accounting for Latin vs. Indic/CJK BPE fertility."""
+    ratio = _CHARS_PER_TOKEN_BY_LANG.get(language, 3.0)
+    return max(1, round(len(text) / ratio))
 
 
-def _build_long_prompt(rng: random.Random, target_prompt_tokens: int) -> tuple[str, str]:
+def workload_sha256(items: list[WorkloadItem]) -> str:
+    """Stable SHA-256 fingerprint of an exact arrival trace + prompt sequence."""
+    canonical = json.dumps([asdict(item) for item in items], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _build_long_prompt(
+    rng: random.Random,
+    target_prompt_tokens: int,
+    token_counter: Callable[[str, str], int],
+) -> tuple[str, str]:
     lang, _base_para = rng.choice(LONG_DOCUMENT_PARAGRAPHS)
+    # Prefer same-language paragraphs so language buckets stay clean for cross-language analysis.
+    same_lang = [p for lg, p in LONG_DOCUMENT_PARAGRAPHS if lg == lang]
     chunks: list[str] = []
     section = 1
-    while _estimate_tokens(" ".join(chunks)) < target_prompt_tokens:
-        _, para = rng.choice(LONG_DOCUMENT_PARAGRAPHS)
+    while token_counter("\n".join(chunks), lang) < target_prompt_tokens:
+        para = rng.choice(same_lang) if same_lang else rng.choice(LONG_DOCUMENT_PARAGRAPHS)[1]
         chunks.append(f"[Section {section}] {para}")
         section += 1
     body = "\n".join(chunks)
@@ -122,6 +153,7 @@ def generate_workload(
     short_max_tokens: int = 64,
     long_max_tokens: int = 96,
     use_shared_system_prompt: bool = True,
+    token_counter: Callable[[str, str], int] | None = None,
 ) -> list[WorkloadItem]:
     """Generate a deterministic list of timestamped multilingual chat requests."""
     if num_requests <= 0:
@@ -129,6 +161,7 @@ def generate_workload(
     if qps <= 0:
         raise ValueError("qps must be > 0")
 
+    counter = token_counter or estimate_tokens_script_aware
     rng = random.Random(seed)
     items: list[WorkloadItem] = []
     t = 0.0
@@ -148,7 +181,11 @@ def generate_workload(
             lang, user_text = rng.choice(SHORT_PROMPTS)
             max_tokens = short_max_tokens
         else:
-            lang, user_text = _build_long_prompt(rng, target_prompt_tokens=long_prompt_tokens)
+            lang, user_text = _build_long_prompt(
+                rng,
+                target_prompt_tokens=long_prompt_tokens,
+                token_counter=counter,
+            )
             max_tokens = long_max_tokens
 
         messages: list[dict[str, str]] = []
@@ -164,7 +201,7 @@ def generate_workload(
                 prompt_class=prompt_class,
                 language=lang,
                 messages=messages,
-                approx_prompt_tokens=_estimate_tokens(full_text),
+                approx_prompt_tokens=counter(full_text, lang),
                 max_tokens=max_tokens,
             )
         )

@@ -63,3 +63,4 @@ Every published result in `results/` follows these rules:
 
 - Progress & Colab credit ledger: [`MILESTONES.md`](MILESTONES.md)
 - Lesson 1: [`lessons/01-prefill-vs-decode-and-metrics.md`](lessons/01-prefill-vs-decode-and-metrics.md)
+- Lesson 2: [`lessons/02-profiling-and-first-gpu-baseline.md`](lessons/02-profiling-and-first-gpu-baseline.md)

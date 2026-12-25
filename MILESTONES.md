@@ -4,10 +4,10 @@
 
 ### Weeks 1–2: Reproducible Baseline & Profiler Trace
 - [x] Scaffold repo, roofline calculator, synthetic multilingual workload generator, naive streaming server (`mock` + `hf`), and SSE benchmark harness.
-- [ ] Complete [Lesson 1](lessons/01-prefill-vs-decode-and-metrics.md) exercises (roofline math + local head-of-line blocking reproduction).
-- [ ] Run Week 1 baseline on Colab L4 (`Qwen2.5-3B-Instruct` or `Qwen2.5-7B-Instruct`) across `short`, `long`, and `mixed` workloads.
-- [ ] Capture `nsys` + `torch.profiler` trace on Colab A100 and identify the primary bottleneck quantitatively.
-- [ ] Publish Week 2 baseline report in `results/` with pinned versions and raw CSVs.
+- [x] Complete [Lesson 1](lessons/01-prefill-vs-decode-and-metrics.md) roofline + mock baseline verification.
+- [x] Harden benchmark harness (fake-SSE preflight tests, warmup, `/metrics/reset`, server queue-wait separation, true TPOT) & write [Lesson 2](lessons/02-profiling-and-first-gpu-baseline.md) + `profile_trace.py`.
+- [ ] Run Week 2 baseline + isolated GPU profile on Colab **L4** (`Qwen2.5-3B-Instruct`, 3 repeats across `short`, `long`, `mixed`).
+- [ ] Save raw CSVs, JSONs, and `torch_profiler_table.txt` to `results/week2_l4/` and diagnose the top bottleneck before touching Week 3.
 
 ### Weeks 3–4: Continuous Batching, Chunked Prefill, Paged KV & Live Visualizer
 - [ ] Implement continuous batching (iteration-level scheduling) with token-for-token greedy parity tests against HuggingFace reference.
