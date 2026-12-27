@@ -6,8 +6,8 @@
 - [x] Scaffold repo, roofline calculator, synthetic multilingual workload generator, naive streaming server (`mock` + `hf`), and SSE benchmark harness.
 - [x] Complete [Lesson 1](lessons/01-prefill-vs-decode-and-metrics.md) roofline + mock baseline verification.
 - [x] Harden benchmark harness (fake-SSE preflight tests, warmup, `/metrics/reset`, server queue-wait separation, true TPOT) & write [Lesson 2](lessons/02-profiling-and-first-gpu-baseline.md) + `profile_trace.py`.
-- [ ] Run Week 2 baseline + isolated GPU profile on Colab **L4** (`Qwen2.5-3B-Instruct`, 3 repeats across `short`, `long`, `mixed`).
-- [ ] Save raw CSVs, JSONs, and `torch_profiler_table.txt` to `results/week2_l4/` and diagnose the top bottleneck before touching Week 3.
+- [x] Run Week 2 baseline + isolated GPU profile on Colab **L4** (`Qwen2.5-3B-Instruct`, 3 repeats across `short`, `long`, `mixed`).
+- [x] Save raw CSVs, JSONs, and `torch_profiler_table.txt` to [`results/week2_l4_report.md`](results/week2_l4_report.md) and diagnose the top bottlenecks before touching Week 3.
 
 ### Weeks 3–4: Continuous Batching, Chunked Prefill, Paged KV & Live Visualizer
 - [ ] Implement continuous batching (iteration-level scheduling) with token-for-token greedy parity tests against HuggingFace reference.
@@ -37,3 +37,4 @@ Starting balance: **1,000.0 compute units** (target spend: 420–540 units).
 | Date | Phase | GPU | Duration | Units Used | Remaining | Notes / Commit |
 |---|---|---|---:|---:|---:|---|
 | 2026-12-25 | Week 1 scaffold | Local | 0h | 0.0 | 1,000.0 | Initial repo + mock baseline |
+| 2026-12-26 | Week 2 L4 profile + 3x sweeps | Colab L4 (~2.73 u/hr) | ~0.15h | 0.41 | 999.35 | `profile_trace.py` + `nsys` + 9 HF baseline sweeps (`Qwen2.5-3B-Instruct`) |
