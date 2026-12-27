@@ -1,0 +1,26 @@
+[
+  {
+    "policy": "fifo",
+    "hardware": "L4-calibrated mock",
+    "short_ttft_p95_ms": 47190.3,
+    "max_step_ms": 292.2,
+    "output_tok_s": 16.8,
+    "prefix_hits": 192
+  },
+  {
+    "policy": "continuous",
+    "hardware": "L4-calibrated mock",
+    "short_ttft_p95_ms": 5003.2,
+    "max_step_ms": 195.2,
+    "output_tok_s": 50.7,
+    "prefix_hits": 192
+  },
+  {
+    "policy": "chunked",
+    "hardware": "L4-calibrated mock",
+    "short_ttft_p95_ms": 4583.8,
+    "max_step_ms": 76.7,
+    "output_tok_s": 51.0,
+    "prefix_hits": 190
+  }
+]
