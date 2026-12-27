@@ -113,46 +113,106 @@ def _build_fake_sse_app() -> FastAPI:
 
 @pytest.mark.asyncio
 async def test_fake_sse_parsing_and_tpot_math() -> None:
-    app = _build_fake_sse_app()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        res = await send_one_request(
-            client,
-            "http://test",
-            "fake",
-            _make_item("rich_edge_cases"),
-            sweep_start_s=time.perf_counter(),
-            ttft_slo_ms=500.0,
-            tpot_slo_ms=100.0,
-            timeout_s=5.0,
-        )
-        assert res.error == ""
-        assert res.saw_done is True
-        # TTFT must wait for the 60ms delayed real content token, ignoring role-only & empty delta
-        assert res.ttft_ms is not None and res.ttft_ms >= 55.0
-        # Two content chunks arrived, but server reported 4 real tokens
-        assert res.content_chunks == 2
-        assert res.prompt_tokens == 11
-        assert res.completion_tokens == 4
-        # TPOT divides ~30ms span by (4 - 1) = 3 => ~10ms, whereas ICL is ~30ms
-        assert res.tpot_ms is not None and res.mean_icl_ms is not None
-        assert res.tpot_ms < res.mean_icl_ms
+    """Streams over a real localhost TCP socket (no ASGI buffering) to prove exact TTFT,
+    split UTF-8 decoding, and TPOT = span / (completion_tokens - 1) math."""
 
-        # Single-token generation leaves TPOT undefined (None)
-        res_one = await send_one_request(
-            client,
-            "http://test",
-            "fake",
-            _make_item("one_token"),
-            sweep_start_s=time.perf_counter(),
-            ttft_slo_ms=500.0,
-            tpot_slo_ms=100.0,
-            timeout_s=5.0,
+    async def _handle_tcp(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        raw_head = await reader.readuntil(b"\r\n\r\n")
+        head_text = raw_head.decode("latin1")
+        content_len = 0
+        req_id = "rich_edge_cases"
+        for line in head_text.split("\r\n"):
+            low = line.lower()
+            if low.startswith("content-length:"):
+                content_len = int(line.split(":", 1)[1].strip())
+            elif low.startswith("x-request-id:"):
+                req_id = line.split(":", 1)[1].strip()
+        if content_len > 0:
+            await reader.readexactly(content_len)
+
+        writer.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
         )
-        assert res_one.error == ""
-        assert res_one.completion_tokens == 1
-        assert res_one.tpot_ms is None
+        await writer.drain()
+
+        if req_id == "one_token":
+            writer.write(b'data: {"choices":[{"index":0,"delta":{"content":"ok"}}]}\n\n')
+            writer.write(b'data: {"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}\n\n')
+            writer.write(b"data: [DONE]\n\n")
+            await writer.drain()
+            writer.close()
+            await writer.wait_closed()
+            return
+
+        # Role-only + empty delta immediately -> 60ms delay -> 2-token chunk -> 45ms delay -> split UTF-8 Hindi
+        writer.write(b'data: {"choices":[{"index":0,"delta":{"role":"assistant"}}]}\n\n')
+        writer.write(b'data: {"choices":[{"index":0,"delta":{"content":""}}]}\n\n')
+        await writer.drain()
+        await asyncio.sleep(0.06)
+        writer.write(b'data: {"choices":[{"index":0,"delta":{"content":"hello world"}}]}\n\n')
+        await writer.drain()
+        await asyncio.sleep(0.045)
+        hindi_line = (
+            "data: "
+            + json.dumps(
+                {"choices": [{"index": 0, "delta": {"content": " नमस्ते"}}]},
+                ensure_ascii=False,
+            )
+            + "\n\n"
+        ).encode("utf-8")
+        mid = hindi_line.index("नमस्ते".encode()) + 2
+        writer.write(hindi_line[:mid])
+        await writer.drain()
+        writer.write(hindi_line[mid:])
+        writer.write(b'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}\n\n')
+        writer.write(b"data: [DONE]\n\n")
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_server(_handle_tcp, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    base_url = f"http://127.0.0.1:{port}"
+    try:
+        async with httpx.AsyncClient() as client:
+            res = await send_one_request(
+                client,
+                base_url,
+                "fake",
+                _make_item("rich_edge_cases"),
+                sweep_start_s=time.perf_counter(),
+                ttft_slo_ms=500.0,
+                tpot_slo_ms=100.0,
+                timeout_s=5.0,
+            )
+            assert res.error == ""
+            assert res.saw_done is True
+            # TTFT waits for the 60ms delayed real content token, ignoring role-only & empty delta
+            assert res.ttft_ms is not None and 50.0 <= res.ttft_ms <= 200.0
+            assert res.content_chunks == 2
+            assert res.prompt_tokens == 11
+            assert res.completion_tokens == 4
+            # ~45ms span across 2 chunks => mean_icl ~45ms, TPOT = 45 / (4-1) = ~15ms
+            assert res.tpot_ms is not None and res.mean_icl_ms is not None
+            assert res.mean_icl_ms >= 35.0
+            assert res.tpot_ms == pytest.approx(res.mean_icl_ms / 3.0, rel=0.05)
+
+            res_one = await send_one_request(
+                client,
+                base_url,
+                "fake",
+                _make_item("one_token"),
+                sweep_start_s=time.perf_counter(),
+                ttft_slo_ms=500.0,
+                tpot_slo_ms=100.0,
+                timeout_s=5.0,
+            )
+            assert res_one.error == ""
+            assert res_one.completion_tokens == 1
+            assert res_one.tpot_ms is None
+    finally:
+        server.close()
+        await server.wait_closed()
 
 
 @pytest.mark.asyncio

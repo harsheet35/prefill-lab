@@ -363,9 +363,18 @@ class TensorPagedKVCache:
 
         b_idx = torch.tensor(block_ids, dtype=torch.long, device=k_t.device)
         s_idx = torch.tensor(slot_offsets, dtype=torch.long, device=k_t.device)
-        # k_t is [H, T, D]; transpose to [T, H, D] for vectorized scatter into [B, H, S, D]
-        self.pool[layer_idx, 0, b_idx, :, s_idx, :] = k_t.transpose(0, 1)  # type: ignore[index]
-        self.pool[layer_idx, 1, b_idx, :, s_idx, :] = v_t.transpose(0, 1)  # type: ignore[index]
+        # k_t is [H, T, D]; transpose to [T, H, D] for fused Triton / vectorized scatter
+        from prefill_lab.triton_kernels import paged_kv_write
+
+        paged_kv_write(
+            k_t.transpose(0, 1),
+            v_t.transpose(0, 1),
+            self.pool[layer_idx, 0],  # type: ignore[index]
+            self.pool[layer_idx, 1],  # type: ignore[index]
+            b_idx,
+            s_idx,
+            use_triton=True,
+        )
 
     def gather_kv(
         self,

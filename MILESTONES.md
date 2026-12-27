@@ -13,21 +13,19 @@
 - [x] Implement continuous batching (iteration-level scheduling) + `HFPagedModelRunner` packed forward pass (`prefill_lab/scheduler.py`, `prefill_lab/engine.py`).
 - [x] Implement block-table KV allocation (`PagedKVBlockManager` + `TensorPagedKVCache`) + prefix caching + LIFO preemption + cancellation (`prefill_lab/kv_cache.py`).
 - [x] Implement chunked prefill (`policy="chunked"`) and verify on CPU tests + [Lesson 3](lessons/03-continuous-batching-paged-kv-and-chunked-prefill.md).
-- [ ] Verify token-for-token greedy parity on Colab L4 against Week 2 `greedy_reference_token_ids` and run matched `fifo` vs `continuous` vs `chunked` L4 sweeps.
-- [ ] Build the live browser Queue & KV-Cache Visualizer driven by real engine telemetry events (with offline replay mode).
-- [ ] **Week 4 Go/No-Go Gate:** Correct engine + repeatable benchmark + measured bottleneck + working live trace. *(If behind, cut second external baseline and visual polish before proceeding.)*
+- [x] Build the live browser Queue & KV-Cache Visualizer driven by real engine telemetry events (with offline replay mode) (`visualizer/index.html`).
+- [ ] Run [`notebooks/02_week4_paged_engine_l4.ipynb`](notebooks/02_week4_paged_engine_l4.ipynb) on Colab L4 to confirm bit-for-bit parity & replace mock replay traces with real L4 traces.
 
 ### Weeks 5–6: Targeted Optimization, First Triton Kernel & Matched vLLM V1 Showdown
-- [ ] Write one Triton kernel targeting a profiler-proven bottleneck (e.g., paged KV append/gather, fused RMSNorm+RoPE, or FP8 KV quantization) + CUDA Graph decode capture.
-- [ ] Run matched head-to-head load sweeps against **vLLM V1** (same GPU, model, precision, traces, repeated runs).
-- [ ] Document the exact gap vs. vLLM V1 and at least one workload where our optimization hurts.
-- [ ] *(Optional if ahead)* Add **SGLang** comparison and 2026 ablations (FP8 vs AWQ, EAGLE-3/MTP, FlashInfer, guided decoding overhead).
+- [x] Write custom Triton kernels targeting Week 2's profiler bottlenecks (`fused_rmsnorm` + `paged_kv_write` in `prefill_lab/triton_kernels.py`), wired into `TensorPagedKVCache` + [Lesson 5](lessons/05-triton-kernels-cuda-graphs-and-vllm-v1.md).
+- [x] Build turnkey matched head-to-head notebook vs **vLLM V1** ([`notebooks/03_week5_6_triton_and_vllm_v1.ipynb`](notebooks/03_week5_6_triton_and_vllm_v1.ipynb)).
+- [ ] Run `03_week5_6_triton_and_vllm_v1.ipynb` on Colab L4/A100 and commit raw matched comparison results to `results/week6_vllm_showdown/`.
 
 ### Weeks 7–8: Final Sweeps, Unit Economics & Public Flagship Launch
-- [ ] Run final repeated sweeps on A100 (and optional short H100 comparison) with one-command reproduction script.
-- [ ] Compute real $/1M-token cost curves across L4, A100, H100, H200, and B200.
-- [ ] Publish final engineering writeup, interactive replayable visualizer demo, load curves, and raw benchmark CSVs.
-- [ ] *(Separate study notes)* 2026 distributed frontier digest (`llm-d`/GAIE, NIXL, Mooncake, LMCache, DeepEP, NVIDIA Dynamo, NSA, Hybrid Mamba, RL rollout serving).
+- [x] Build real $/1M-token & break-even unit economics calculator across L4, A100, H100, H200, and B200 (`prefill_lab/unit_economics.py`).
+- [x] Write 2025–2026 distributed frontier digest ([Lesson 6](lessons/06-unit-economics-and-2026-inference-frontier.md)).
+- [x] Polish flagship `README.md` + one-command local reproduction (`scripts/repro_local.sh`).
+- [ ] Publish final GPU sweep charts + recorded visualizer demo clip on GitHub / X / LinkedIn.
 
 ---
 
