@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>prefill-lab — Live Queue & KV-Cache Visualizer</title>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #121722;
+      --panel-alt: #171e2c;
+      --border: #253046;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --free: #1d2536;
+      --active: #10b981;
+      --shared: #06b6d4;
+      --cached: #f59e0b;
+      --prefill: #8b5cf6;
+      --decode: #10b981;
+      --spike: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.45;
+      padding: 20px;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    button, select, input[type="text"] {
+      background: var(--panel);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 11px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover, select:hover { border-color: var(--accent); }
+    button.primary { background: #0f3a52; border-color: var(--accent); color: #e0f2fe; }
+    button.active-tab { background: #1d2b44; border-color: var(--accent); color: #fff; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+    .dot.live { background: var(--active); box-shadow: 0 0 8px var(--active); }
+    .dot.replay { background: var(--accent); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 11px 13px;
+    }
+    .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .kpi-value { font-size: 22px; font-weight: 700; margin-top: 3px; }
+    .kpi-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .scrubber-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+    }
+    .scrubber-bar input[type="range"] { flex: 1; min-width: 180px; accent-color: var(--accent); }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 960px) { .main-grid { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      gap: 8px;
+    }
+    .panel-title { font-size: 14px; font-weight: 600; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; }
+    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+    .block-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(14px, 1fr));
+      gap: 3px;
+    }
+    .kv-block {
+      aspect-ratio: 1;
+      border-radius: 2px;
+      background: var(--free);
+      transition: background-color 0.08s linear;
+    }
+    .kv-block.active { background: var(--active); }
+    .kv-block.shared { background: var(--shared); box-shadow: inset 0 0 0 1px rgba(255,255,255,0.35); }
+    .kv-block.cached { background: var(--cached); opacity: 0.8; }
+
+    .bar-row { margin-bottom: 12px; }
+    .bar-label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 4px;
+      color: var(--muted);
+    }
+    .bar-track {
+      height: 18px;
+      background: var(--panel-alt);
+      border-radius: 5px;
+      overflow: hidden;
+      display: flex;
+      border: 1px solid var(--border);
+    }
+    .bar-seg { height: 100%; transition: width 0.08s linear; }
+    .bar-seg.prefill { background: var(--prefill); }
+    .bar-seg.decode { background: var(--decode); }
+    .bar-seg.waiting { background: #f97316; }
+
+    canvas {
+      width: 100%;
+      height: 195px;
+      display: block;
+      background: var(--panel-alt);
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
+
+    .event-log {
+      max-height: 170px;
+      overflow-y: auto;
+      font-size: 12px;
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .event-line {
+      display: flex;
+      gap: 10px;
+      padding: 2px 0;
+      border-bottom: 1px solid rgba(37,48,70,0.45);
+    }
+    .tag {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 5px;
+      border-radius: 3px;
+      text-transform: uppercase;
+    }
+    .tag.admit { background: #1e3a5f; color: #7dd3fc; }
+    .tag.prefix { background: #0e4a52; color: #67e8f9; }
+    .tag.preempt { background: #5c1919; color: #fca5a5; }
+    .tag.finish { background: #134e3a; color: #6ee7b7; }
+    .tag.spike { background: #5c1919; color: #fca5a5; }
+
+    .compare-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .compare-card {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .compare-card strong { color: #fff; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>prefill-lab · Live Queue &amp; KV-Cache Visualizer</h1>
+      <div class="subtitle">Real engine telemetry showing how Continuous Batching, Chunked Prefill &amp; Paged KV eliminate head-of-line blocking and decode stalls.</div>
+    </div>
+    <div class="controls">
+      <span class="status-pill"><span id="statusDot" class="dot replay"></span><span id="statusText" class="mono">Replay ready</span></span>
+      <select id="traceSelect" title="Select trace to replay">
+        <option value="traces/chunked_trace.json">Trace: Chunked Prefill (budget=256)</option>
+        <option value="traces/continuous_trace.json">Trace: Continuous (unchunked)</option>
+        <option value="traces/fifo_trace.json">Trace: Naive FIFO</option>
+      </select>
+      <label style="font-size:12px;color:var(--muted);cursor:pointer;">
+        <input id="fileInput" type="file" accept=".json" style="display:none;" />
+        <button type="button" onclick="document.getElementById('fileInput').click()">Load JSON</button>
+      </label>
+      <button id="wsBtn" class="primary" type="button">Connect Live WS</button>
+    </div>
+  </header>
+
+  <section class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">Policy / Step</div>
+      <div class="kpi-value mono" id="kpiPolicy">—</div>
+      <div class="kpi-sub mono" id="kpiStep">step 0 / 0</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Step Latency</div>
+      <div class="kpi-value mono" id="kpiStepMs">0.0 ms</div>
+      <div class="kpi-sub mono" id="kpiMaxStep">peak: 0.0 ms</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Queue / Running</div>
+      <div class="kpi-value mono" id="kpiQueue">0 / 0</div>
+      <div class="kpi-sub mono" id="kpiBatchToks">prefill 0 · decode 0 tok</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">KV Cache Utilization</div>
+      <div class="kpi-value mono" id="kpiKvUtil">0.0%</div>
+      <div class="kpi-sub mono" id="kpiKvCounts">0 active · 0 cached · 0 free</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Prefix Cache Hits</div>
+      <div class="kpi-value mono" id="kpiPrefixHits">0 tok</div>
+      <div class="kpi-sub mono" id="kpiPreemptions">preemptions: 0</div>
+    </div>
+  </section>
+
+  <section class="scrubber-bar">
+    <button id="playBtn" class="primary" type="button">▶ Play</button>
+    <button id="stepBackBtn" type="button">◀ Step</button>
+    <button id="stepFwdBtn" type="button">Step ▶</button>
+    <input id="scrubber" type="range" min="0" max="0" value="0" />
+    <select id="speedSelect">
+      <option value="250">0.5x</option>
+      <option value="120" selected>1x</option>
+      <option value="45">3x</option>
+      <option value="16">8x</option>
+    </select>
+    <span class="mono" style="font-size:12px;color:var(--muted);" id="frameMeta">0 / 0</span>
+  </section>
+
+  <section class="main-grid">
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Physical KV-Cache Block Table (<span id="blockMeta" class="mono">—</span>)</div>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:var(--active)"></span>Active (ref=1)</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--shared)"></span>Shared Prefix (ref&gt;1)</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--cached)"></span>LRU Cached (ref=0)</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--free)"></span>Free</span>
+        </div>
+      </div>
+      <div id="blockGrid" class="block-grid"></div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-header">
+        <div class="panel-title">Forward-Pass Token Budget &amp; Queue Pressure</div>
+        <div class="legend">
+          <span class="legend-item"><span class="swatch" style="background:var(--decode)"></span>Decode</span>
+          <span class="legend-item"><span class="swatch" style="background:var(--prefill)"></span>Prefill</span>
+          <span class="legend-item"><span class="swatch" style="background:#f97316"></span>Waiting</span>
+        </div>
+      </div>
+
+      <div class="bar-row">
+        <div class="bar-label"><span>Packed Step Tokens (Decode + Prefill)</span><span id="barTokText" class="mono">0 tok</span></div>
+        <div class="bar-track">
+          <div id="barDecode" class="bar-seg decode" style="width:0%"></div>
+          <div id="barPrefill" class="bar-seg prefill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="bar-row">
+        <div class="bar-label"><span>Waiting Queue Depth</span><span id="barWaitText" class="mono">0 reqs</span></div>
+        <div class="bar-track">
+          <div id="barWait" class="bar-seg waiting" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="panel-header" style="margin-top:14px;margin-bottom:6px;">
+        <div class="panel-title">Step Latency Timeline (ms)</div>
+        <span class="mono" style="font-size:11px;color:var(--muted);">Red = prefill stall (&gt;80ms)</span>
+      </div>
+      <canvas id="stepChart" width="640" height="195"></canvas>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-header">
+      <div class="panel-title">Engine Event Stream (Admit · Prefix Hit · Preempt · Finish)</div>
+      <span class="mono" style="font-size:12px;color:var(--muted);" id="traceSourceLabel">Loaded from trace</span>
+    </div>
+    <div id="eventLog" class="event-log mono"></div>
+    <div class="compare-strip" id="compareStrip"></div>
+  </section>
+
+  <script>
+    const state = {
+      mode: 'replay', // 'replay' | 'live'
+      frames: [],
+      blockSize: 16,
+      numBlocks: 0,
+      index: 0,
+      playing: false,
+      timer: null,
+      ws: null,
+      cumPrefixTokens: 0,
+      cumPreemptions: 0,
+      peakStepMs: 0,
+      maxPrefillSeen: 256,
+    };
+
+    const el = (id) => document.getElementById(id);
+    const blockGrid = el('blockGrid');
+    const chartCanvas = el('stepChart');
+    const ctx = chartCanvas.getContext('2d');
+
+    function rebuildGrid(numBlocks) {
+      if (state.numBlocks === numBlocks && blockGrid.children.length === numBlocks) return;
+      state.numBlocks = numBlocks;
+      blockGrid.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < numBlocks; i++) {
+        const div = document.createElement('div');
+        div.className = 'kv-block';
+        div.title = `Block #${i}`;
+        frag.appendChild(div);
+      }
+      blockGrid.appendChild(frag);
+      el('blockMeta').textContent = `${numBlocks} blocks × ${state.blockSize} tok = ${(numBlocks * state.blockSize).toLocaleString()} slots`;
+    }
+
+    function computeRunningStats(upToIdx) {
+      let prefix = 0;
+      let preempts = 0;
+      let peak = 0;
+      let maxTok = 64;
+      for (let i = 0; i <= upToIdx && i < state.frames.length; i++) {
+        const f = state.frames[i];
+        prefix += f.prefix_hit_tokens || 0;
+        preempts += (f.preempted || []).length;
+        if (f.step_ms > peak) peak = f.step_ms;
+        const tot = (f.prefill_tokens || 0) + (f.decode_tokens || 0);
+        if (tot > maxTok) maxTok = tot;
+      }
+      state.cumPrefixTokens = prefix;
+      state.cumPreemptions = preempts;
+      state.peakStepMs = peak;
+      state.maxPrefillSeen = maxTok;
+    }
+
+    function drawChart(upToIdx) {
+      const w = chartCanvas.width;
+      const h = chartCanvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const slice = state.frames.slice(0, upToIdx + 1);
+      if (!slice.length) return;
+
+      const maxMs = Math.max(60, ...state.frames.map((f) => f.step_ms || 0)) * 1.1;
+      const padL = 40, padR = 10, padT = 12, padB = 22;
+      const plotW = w - padL - padR;
+      const plotH = h - padT - padB;
+
+      // Horizontal grid + 60ms decode SLO reference line
+      ctx.strokeStyle = 'rgba(139,155,180,0.16)';
+      ctx.lineWidth = 1;
+      [0.25, 0.5, 0.75, 1.0].forEach((frac) => {
+        const y = padT + plotH * (1 - frac);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w - padR, y); ctx.stroke();
+        ctx.fillStyle = '#8b9bb4';
+        ctx.font = '10px ui-monospace, monospace';
+        ctx.fillText(`${Math.round(maxMs * frac)}ms`, 3, y + 3);
+      });
+
+      const sloY = padT + plotH * (1 - Math.min(1, 60 / maxMs));
+      ctx.strokeStyle = 'rgba(245,158,11,0.55)';
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(padL, sloY); ctx.lineTo(w - padR, sloY); ctx.stroke();
+      ctx.setLineDash([]);
+
+      const total = Math.max(slice.length, state.frames.length, 1);
+      const barW = Math.max(2, plotW / total - 1);
+
+      slice.forEach((f, idx) => {
+        const x = padL + (idx / total) * plotW;
+        const barH = Math.max(2, ((f.step_ms || 0) / maxMs) * plotH);
+        const y = padT + plotH - barH;
+        if (f.step_ms > 80) ctx.fillStyle = '#ef4444';
+        else if (f.prefill_tokens > 0 && f.decode_tokens > 0) ctx.fillStyle = '#38bdf8';
+        else if (f.prefill_tokens > 0) ctx.fillStyle = '#8b5cf6';
+        else ctx.fillStyle = '#10b981';
+        ctx.fillRect(x, y, barW, barH);
+      });
+    }
+
+    function renderEventLog(upToIdx) {
+      const lines = [];
+      const start = Math.max(0, upToIdx - 35);
+      for (let i = upToIdx; i >= start; i--) {
+        const f = state.frames[i];
+        if (!f) continue;
+        const tags = [];
+        if (f.admitted && f.admitted.length) tags.push(`<span class="tag admit">admit ${f.admitted.join(',')}</span>`);
+        if (f.prefix_hit_tokens > 0) tags.push(`<span class="tag prefix">prefix hit ${f.prefix_hit_tokens} tok</span>`);
+        if (f.preempted && f.preempted.length) tags.push(`<span class="tag preempt">preempt ${f.preempted.join(',')}</span>`);
+        if (f.finished && f.finished.length) tags.push(`<span class="tag finish">done ${f.finished.join(',')}</span>`);
+        if (f.step_ms > 80) tags.push(`<span class="tag spike">stall ${f.step_ms.toFixed(1)}ms</span>`);
+        if (!tags.length) continue;
+        lines.push(
+          `<div class="event-line"><span style="color:var(--muted)">#${String(f.step_id).padStart(4,'0')}</span>` +
+          `<span style="min-width:64px">${f.step_ms.toFixed(1)}ms</span>` +
+          `<span>${tags.join(' ')}</span></div>`
+        );
+      }
+      el('eventLog').innerHTML = lines.join('') || '<div style="color:var(--muted)">No notable events yet. Press Play to step through the trace.</div>';
+    }
+
+    function renderFrame(idx) {
+      if (!state.frames.length) return;
+      idx = Math.max(0, Math.min(idx, state.frames.length - 1));
+      state.index = idx;
+      const f = state.frames[idx];
+      computeRunningStats(idx);
+
+      el('scrubber').max = Math.max(0, state.frames.length - 1);
+      el('scrubber').value = idx;
+      el('frameMeta').textContent = `${idx + 1} / ${state.frames.length}`;
+
+      el('kpiPolicy').textContent = (f.policy || 'unknown').toUpperCase();
+      el('kpiStep').textContent = `step ${f.step_id} / ${state.frames.length}`;
+      el('kpiStepMs').textContent = `${(f.step_ms || 0).toFixed(1)} ms`;
+      el('kpiStepMs').style.color = f.step_ms > 80 ? 'var(--spike)' : 'var(--text)';
+      el('kpiMaxStep').textContent = `peak: ${state.peakStepMs.toFixed(1)} ms`;
+
+      el('kpiQueue').textContent = `${f.waiting} / ${f.running}`;
+      el('kpiBatchToks').textContent = `prefill ${f.prefill_tokens} · decode ${f.decode_tokens} tok`;
+
+      const utilPct = ((f.kv_utilization || 0) * 100).toFixed(1);
+      el('kpiKvUtil').textContent = `${utilPct}%`;
+      el('kpiKvCounts').textContent = `${f.kv_active_blocks} active · ${f.kv_cached_blocks} cached · ${f.kv_free_blocks} free`;
+
+      el('kpiPrefixHits').textContent = `${state.cumPrefixTokens.toLocaleString()} tok`;
+      el('kpiPreemptions').textContent = `preemptions: ${state.cumPreemptions}`;
+
+      const scaleTok = Math.max(256, state.maxPrefillSeen);
+      el('barDecode').style.width = `${Math.min(100, (f.decode_tokens / scaleTok) * 100)}%`;
+      el('barPrefill').style.width = `${Math.min(100, (f.prefill_tokens / scaleTok) * 100)}%`;
+      el('barTokText').textContent = `${f.decode_tokens} decode + ${f.prefill_tokens} prefill`;
+
+      el('barWait').style.width = `${Math.min(100, (f.waiting / 16) * 100)}%`;
+      el('barWaitText').textContent = `${f.waiting} waiting · ${f.running} active`;
+
+      if (Array.isArray(f.block_map) && f.block_map.length) {
+        rebuildGrid(f.block_map.length);
+        const cells = blockGrid.children;
+        for (let i = 0; i < f.block_map.length; i++) {
+          const b = f.block_map[i];
+          const cls = `kv-block ${b.status}`;
+          if (cells[i].className !== cls) cells[i].className = cls;
+          cells[i].title = `Block #${b.id} · ${b.status} · ref=${b.ref} · filled=${b.filled}/${state.blockSize}`;
+        }
+      }
+
+      drawChart(idx);
+      renderEventLog(idx);
+    }
+
+    function stopPlayback() {
+      state.playing = false;
+      clearInterval(state.timer);
+      el('playBtn').textContent = '▶ Play';
+    }
+
+    function startPlayback() {
+      if (!state.frames.length) return;
+      if (state.index >= state.frames.length - 1) state.index = 0;
+      state.playing = true;
+      el('playBtn').textContent = '⏸ Pause';
+      const ms = Number(el('speedSelect').value);
+      clearInterval(state.timer);
+      state.timer = setInterval(() => {
+        if (state.index >= state.frames.length - 1) {
+          stopPlayback();
+          return;
+        }
+        renderFrame(state.index + 1);
+      }, ms);
+    }
+
+    async function loadTraceUrl(url) {
+      stopPlayback();
+      disconnectWs();
+      state.mode = 'replay';
+      el('statusDot').className = 'dot replay';
+      el('statusText').textContent = 'Loading trace…';
+      try {
+        const resp = await fetch(url);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        loadTraceObject(data, url);
+      } catch (err) {
+        el('statusText').textContent = `Trace not found (${err.message})`;
+        el('traceSourceLabel').textContent = 'Start server or load a JSON trace file';
+      }
+    }
+
+    function loadTraceObject(data, label) {
+      state.blockSize = data.block_size || 16;
+      state.frames = data.frames || [];
+      el('statusDot').className = 'dot replay';
+      el('statusText').textContent = `Replay: ${(data.policy || 'trace').toUpperCase()} (${state.frames.length} steps)`;
+      el('traceSourceLabel').textContent = label;
+      if (state.frames.length) renderFrame(0);
+    }
+
+    function disconnectWs() {
+      if (state.ws) {
+        state.ws.close();
+        state.ws = null;
+      }
+      el('wsBtn').textContent = 'Connect Live WS';
+    }
+
+    function toggleWs() {
+      if (state.ws) {
+        disconnectWs();
+        return;
+      }
+      stopPlayback();
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const host = location.host || '127.0.0.1:8000';
+      const url = `${proto}://${host}/ws/telemetry`;
+      state.frames = [];
+      state.mode = 'live';
+      const ws = new WebSocket(url);
+      state.ws = ws;
+      el('wsBtn').textContent = 'Disconnect WS';
+      el('statusText').textContent = `Connecting ${url}…`;
+      ws.onopen = () => {
+        el('statusDot').className = 'dot live';
+        el('statusText').textContent = 'Live WS connected';
+        el('traceSourceLabel').textContent = url;
+      };
+      ws.onmessage = (ev) => {
+        const frame = JSON.parse(ev.data);
+        state.frames.push(frame);
+        if (state.frames.length > 1500) state.frames.shift();
+        renderFrame(state.frames.length - 1);
+      };
+      ws.onerror = () => {
+        el('statusDot').className = 'dot';
+        el('statusText').textContent = 'WS error (is server_engine running?)';
+      };
+      ws.onclose = () => {
+        state.ws = null;
+        el('wsBtn').textContent = 'Connect Live WS';
+        el('statusDot').className = 'dot';
+      };
+    }
+
+    async function loadCompareSummary() {
+      try {
+        const resp = await fetch('traces/compare_summary.json');
+        if (!resp.ok) return;
+        const rows = await resp.json();
+        el('compareStrip').innerHTML = rows.map((r) => `
+          <div class="compare-card mono">
+            <strong>${r.policy.toUpperCase()}</strong> (${r.hardware || 'mock'})<br/>
+            Short TTFT p95: <b>${r.short_ttft_p95_ms} ms</b><br/>
+            Max step stall: <b>${r.max_step_ms} ms</b><br/>
+            Throughput: <b>${r.output_tok_s} tok/s</b> · Prefix hits: <b>${r.prefix_hits}</b>
+          </div>
+        `).join('');
+      } catch (_) {}
+    }
+
+    el('playBtn').addEventListener('click', () => (state.playing ? stopPlayback() : startPlayback()));
+    el('stepBackBtn').addEventListener('click', () => { stopPlayback(); renderFrame(state.index - 1); });
+    el('stepFwdBtn').addEventListener('click', () => { stopPlayback(); renderFrame(state.index + 1); });
+    el('scrubber').addEventListener('input', (e) => { stopPlayback(); renderFrame(Number(e.target.value)); });
+    el('speedSelect').addEventListener('change', () => { if (state.playing) startPlayback(); });
+    el('traceSelect').addEventListener('change', (e) => loadTraceUrl(e.target.value));
+    el('wsBtn').addEventListener('click', toggleWs);
+    el('fileInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const text = await file.text();
+      loadTraceObject(JSON.parse(text), `Local file: ${file.name}`);
+    });
+
+    loadCompareSummary();
+    loadTraceUrl(el('traceSelect').value);
+  </script>
+</body>
+</html>

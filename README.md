@@ -65,3 +65,5 @@ Every published result in `results/` follows these rules:
 - Lesson 1: [`lessons/01-prefill-vs-decode-and-metrics.md`](lessons/01-prefill-vs-decode-and-metrics.md)
 - Lesson 2: [`lessons/02-profiling-and-first-gpu-baseline.md`](lessons/02-profiling-and-first-gpu-baseline.md)
 - Lesson 3: [`lessons/03-continuous-batching-paged-kv-and-chunked-prefill.md`](lessons/03-continuous-batching-paged-kv-and-chunked-prefill.md)
+- Lesson 4: [`lessons/04-parity-telemetry-and-l4-policy-showdown.md`](lessons/04-parity-telemetry-and-l4-policy-showdown.md)
+- Live Visualizer: [`visualizer/index.html`](visualizer/index.html) (`uv run uvicorn prefill_lab.server_engine:create_engine_app --factory --port 8000` -> `http://127.0.0.1:8000/`)

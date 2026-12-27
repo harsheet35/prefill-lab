@@ -17,10 +17,12 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, cast
 
 from fastapi import FastAPI, Header, WebSocket, WebSocketDisconnect
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from prefill_lab.engine import (
     AsyncServingEngine,
@@ -73,6 +75,17 @@ def create_engine_app(
             await engine.stop()
 
     app = FastAPI(title="prefill-lab paged engine", version="0.3.0", lifespan=lifespan)
+
+    viz_dir = Path(__file__).resolve().parent.parent / "visualizer"
+    if (viz_dir / "traces").is_dir():
+        app.mount("/traces", StaticFiles(directory=str(viz_dir / "traces")), name="traces")
+
+    @app.get("/")
+    async def visualizer_home() -> Any:
+        index_html = viz_dir / "index.html"
+        if index_html.is_file():
+            return FileResponse(index_html)
+        return {"status": "ok", "docs": "/docs", "ws": "/ws/telemetry"}
 
     @app.get("/health")
     async def health() -> dict[str, Any]:

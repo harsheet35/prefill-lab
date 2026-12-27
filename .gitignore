@@ -8,5 +8,5 @@ __pycache__/
 *.nsys-rep
 *.sqlite
 *.qdrep
-*_trace.json
+*torch_profiler*_trace.json
 results/local_scratch/
