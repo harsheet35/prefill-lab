@@ -23,20 +23,21 @@ Iteration-Level Scheduler (FIFO | Continuous | Chunked Prefill budget=256)
   └─ Packed Forward Pass (HFPagedModelRunner + Triton fused RMSNorm & Paged KV Write)
 ```
 
-### Real Hardware Baseline Captured on NVIDIA L4 (`Qwen/Qwen2.5-3B-Instruct`, BF16, SDPA)
-Full report & raw CSVs: [`results/week2_l4_report.md`](results/week2_l4_report.md) (3 repeats per regime, <0.6% variance, `0.41` Colab compute units).
+### Real Hardware Results Captured on NVIDIA L4 (`Qwen/Qwen2.5-3B-Instruct`, BF16)
+Full reports & raw CSVs: [`results/week2_l4_report.md`](results/week2_l4_report.md) and [`results/week4_l4_report.md`](results/week4_l4_report.md) (visualizer replays **100% real L4 telemetry** from `visualizer/traces/`).
 
-| Measurement (`Qwen2.5-3B`, L4) | Measured | Roofline / Target | Diagnosis |
-|---|---:|---:|---|
-| **Isolated Decode ITL (`B=1`)** | `38.2–42.2 ms/tok` | `20.6–20.8 ms/tok` | `1.84x–2.05x` gap; `torch.profiler` showed **`1.145s` CPU vs `412.7ms` CUDA** (`aten::mul` 4x & `aten::add` 9.5x launch-bound) |
-| **HF `DynamicCache` Churn** | `2,320` `aten::cat` calls (`1.03 GB`) | `0` `aten::cat` calls | Fixed by pre-allocated `TensorPagedKVCache` + Triton `paged_kv_write` |
-| **Naive FIFO `mixed` (`0.8 QPS`)** | Short p95 TTFT **`26.6–26.9 s`** | Prefill only **`120 ms`** | **99.5% FIFO queue wait** (`0.335 req/s` achieved < `0.8 QPS` offered); SLO pass `12.5%`; goodput cost **`$39.50/1M`** |
-| **Multilingual BPE Fertility** | 2 Hindi prompts → **`5,116`** real tokens | ~1,800 target | Indic scripts expand ~1.4x more BPE tokens than English, amplifying prefill stalls |
+| Experiment (`Qwen2.5-3B`, L4, `mixed` `0.8 QPS`, `seed=42`) | Short TTFT p95 | Output (tok/s) | GPU Steps | Key Finding |
+|---|---:|---:|---:|---|
+| **Week 2 HF Naive FIFO (`DynamicCache`)** | `26,554–26,862 ms` | `24.7–24.9` | — | **99.5% queue wait**; `torch.profiler` showed `1.145s` CPU vs `412.7ms` CUDA & `2,320` `aten::cat` calls (`1.03 GB`) |
+| **Week 4 `hf-paged:fifo`** | `43,308–44,115 ms` | `17.9–18.1` | `1,216` | Zero `aten::cat`; `1,212` prefix hits; `B=1` still collapses queue |
+| **Week 4 `hf-paged:continuous`** | **`270.6–278.2 ms`** *(160x ↓)* | **`42.4–43.2`** *(2.4x ↑)* | **`205`** *(5.9x ↓)* | Crushes short TTFT; max decode ITL spikes to `326.9 ms` during long prefills |
+| **Week 4 `hf-paged:chunked` (`budget=256`)** | **`487.6–638.6 ms`** *(89x ↓)* | **`42.4–43.4`** *(2.4x ↑)* | **`197`** *(6.2x ↓)* | Lowers max ITL spike (`294.1 ms`); **hurts solo `B=1` 2,558-tok Hindi prefill 2.04x** (`346ms → 706ms`) |
+| **Week 5 Custom Triton Kernels** | — | — | — | `fused_rmsnorm` **`2.28–2.66x`** faster (`max_diff=0.0`); `paged_kv_write` **`1.19–1.36x`** faster (`bit_exact=True`) |
 
-### Where Each Optimization Wins — and Where It Loses
-- **Continuous batching** breaks `B=1` weight-read waste (lifting throughput 3x–8x and collapsing FIFO queue wait), **but** unchunked long prefills still freeze active decode users.
-- **Chunked prefill (`budget=256`)** bounds max step latency and keeps active decode smooth under mixed load, **but hurts isolated `B=1` long-prompt TTFT** because weights are re-read across multiple prefill chunks (tested explicitly in [`tests/test_week3_engine.py`](tests/test_week3_engine.py)).
-- **Why vLLM V1 still wins:** FlashInfer/FlashAttention paged kernels read non-contiguous blocks directly without a gather copy, bucketed CUDA Graphs eliminate remaining Python launch bubbles, and a ZeroMQ multiprocess EngineCore removes HTTP/tokenization GIL contention.
+### Where Our Custom Engine Still Loses (Honest Gap to vLLM V1)
+- **Batch decode TPOT (`204–212 ms` at `B≈8–10`):** Our pure-Python `gather_kv()` loop inside 36 layers dispatches `~360` sequential attention/gather ops per step. **vLLM V1** eliminates this with FlashInfer/FlashAttention direct PagedAttention kernels (zero gather copy), bucketed CUDA Graphs, and a ZeroMQ multiprocess EngineCore.
+- **Greedy parity (`verify_parity.py` on L4):** **32/32 exact match** on unchunked short & long (with 64-token prefix cache hit) and **31/32** when concurrently chunk-packed (classic BF16 1-ULP cuBLAS reduction flip at token #31).
+- **Multilingual BPE fertility:** 2 Hindi prompts expanded to **`5,116`** real tokens (~1.4x target), directly amplifying prefill stalls on Indic traffic.
 
 ---
 

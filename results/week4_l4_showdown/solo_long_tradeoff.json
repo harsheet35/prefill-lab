@@ -1,0 +1,30 @@
+{
+  "continuous": {
+    "request_id": "solo-long-tradeoff",
+    "queue_depth_at_enqueue": 0,
+    "prompt_tokens": 2558,
+    "completion_tokens": 16,
+    "cached_prefix_tokens": 0,
+    "preemptions": 0,
+    "queue_wait_ms": 0.05,
+    "prefill_ms": 346.18,
+    "decode_ms": 840.86,
+    "server_p95_itl_ms": 58.4,
+    "server_max_itl_ms": 60.02,
+    "status": "ok"
+  },
+  "chunked": {
+    "request_id": "solo-long-tradeoff",
+    "queue_depth_at_enqueue": 0,
+    "prompt_tokens": 2558,
+    "completion_tokens": 16,
+    "cached_prefix_tokens": 0,
+    "preemptions": 0,
+    "queue_wait_ms": 0.05,
+    "prefill_ms": 706.49,
+    "decode_ms": 866.16,
+    "server_p95_itl_ms": 65.92,
+    "server_max_itl_ms": 68.05,
+    "status": "ok"
+  }
+}

@@ -9,4 +9,5 @@ __pycache__/
 *.sqlite
 *.qdrep
 *torch_profiler*_trace.json
+results/week4_l4_showdown/traces/*_trace.json
 results/local_scratch/
