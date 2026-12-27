@@ -10,9 +10,10 @@
 - [x] Save raw CSVs, JSONs, and `torch_profiler_table.txt` to [`results/week2_l4_report.md`](results/week2_l4_report.md) and diagnose the top bottlenecks before touching Week 3.
 
 ### Weeks 3–4: Continuous Batching, Chunked Prefill, Paged KV & Live Visualizer
-- [ ] Implement continuous batching (iteration-level scheduling) with token-for-token greedy parity tests against HuggingFace reference.
-- [ ] Implement block-table KV allocation (PagedAttention-style) + prefix caching + memory pressure / cancellation handling.
-- [ ] Implement chunked prefill and test the core thesis: keeping short turns responsive when long prompts enter the queue.
+- [x] Implement continuous batching (iteration-level scheduling) + `HFPagedModelRunner` packed forward pass (`prefill_lab/scheduler.py`, `prefill_lab/engine.py`).
+- [x] Implement block-table KV allocation (`PagedKVBlockManager` + `TensorPagedKVCache`) + prefix caching + LIFO preemption + cancellation (`prefill_lab/kv_cache.py`).
+- [x] Implement chunked prefill (`policy="chunked"`) and verify on CPU tests + [Lesson 3](lessons/03-continuous-batching-paged-kv-and-chunked-prefill.md).
+- [ ] Verify token-for-token greedy parity on Colab L4 against Week 2 `greedy_reference_token_ids` and run matched `fifo` vs `continuous` vs `chunked` L4 sweeps.
 - [ ] Build the live browser Queue & KV-Cache Visualizer driven by real engine telemetry events (with offline replay mode).
 - [ ] **Week 4 Go/No-Go Gate:** Correct engine + repeatable benchmark + measured bottleneck + working live trace. *(If behind, cut second external baseline and visual polish before proceeding.)*
 
