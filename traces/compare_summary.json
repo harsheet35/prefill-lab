@@ -1,26 +1,35 @@
 [
   {
     "policy": "fifo",
-    "hardware": "L4-calibrated mock",
-    "short_ttft_p95_ms": 26401.8,
-    "max_step_ms": 193.5,
-    "output_tok_s": 26.0,
-    "prefix_hits": 192
+    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "short_ttft_p95_ms": 43308.4,
+    "max_step_ms": 68.7,
+    "max_server_itl_ms": 68.12,
+    "output_tok_s": 18.12,
+    "goodput_req_s": 0.015,
+    "slo_pass_rate": 0.0625,
+    "prefix_hits": 1212
   },
   {
     "policy": "continuous",
-    "hardware": "L4-calibrated mock",
-    "short_ttft_p95_ms": 4110.5,
-    "max_step_ms": 193.8,
-    "output_tok_s": 52.7,
-    "prefix_hits": 192
+    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "short_ttft_p95_ms": 270.6,
+    "max_step_ms": 257.9,
+    "max_server_itl_ms": 326.94,
+    "output_tok_s": 43.18,
+    "goodput_req_s": 0.0,
+    "slo_pass_rate": 0.0,
+    "prefix_hits": 1212
   },
   {
     "policy": "chunked",
-    "hardware": "L4-calibrated mock",
-    "short_ttft_p95_ms": 3169.3,
-    "max_step_ms": 74.7,
-    "output_tok_s": 52.6,
-    "prefix_hits": 190
+    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "short_ttft_p95_ms": 487.58,
+    "max_step_ms": 286.5,
+    "max_server_itl_ms": 294.06,
+    "output_tok_s": 43.35,
+    "goodput_req_s": 0.0,
+    "slo_pass_rate": 0.0,
+    "prefix_hits": 1211
   }
 ]

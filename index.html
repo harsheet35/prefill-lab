@@ -497,7 +497,17 @@
       el('barWait').style.width = `${Math.min(100, (f.waiting / 16) * 100)}%`;
       el('barWaitText').textContent = `${f.waiting} waiting · ${f.running} active`;
 
-      if (Array.isArray(f.block_map) && f.block_map.length) {
+      if (typeof f.block_map === 'string' && f.block_map.length) {
+        const statusMap = { f: 'free', a: 'active', s: 'shared', c: 'cached' };
+        rebuildGrid(f.block_map.length);
+        const cells = blockGrid.children;
+        for (let i = 0; i < f.block_map.length; i++) {
+          const st = statusMap[f.block_map[i]] || 'free';
+          const cls = `kv-block ${st}`;
+          if (cells[i].className !== cls) cells[i].className = cls;
+          cells[i].title = `Block #${i} · ${st}`;
+        }
+      } else if (Array.isArray(f.block_map) && f.block_map.length) {
         rebuildGrid(f.block_map.length);
         const cells = blockGrid.children;
         for (let i = 0; i < f.block_map.length; i++) {
