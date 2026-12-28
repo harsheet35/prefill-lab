@@ -1,7 +1,7 @@
 [
   {
     "policy": "fifo",
-    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "hardware": "NVIDIA L4 · Qwen2.5-3B BF16 (0.8 QPS)",
     "short_ttft_p95_ms": 43308.4,
     "max_step_ms": 68.7,
     "max_server_itl_ms": 68.12,
@@ -12,7 +12,7 @@
   },
   {
     "policy": "continuous",
-    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "hardware": "NVIDIA L4 · Qwen2.5-3B BF16 (0.8 QPS)",
     "short_ttft_p95_ms": 270.6,
     "max_step_ms": 257.9,
     "max_server_itl_ms": 326.94,
@@ -22,14 +22,36 @@
     "prefix_hits": 1212
   },
   {
-    "policy": "chunked",
-    "hardware": "NVIDIA L4 (Qwen2.5-3B BF16)",
+    "policy": "chunked (eager gather)",
+    "hardware": "NVIDIA L4 · Qwen2.5-3B BF16 (0.8 QPS)",
     "short_ttft_p95_ms": 487.58,
     "max_step_ms": 286.5,
     "max_server_itl_ms": 294.06,
     "output_tok_s": 43.35,
     "goodput_req_s": 0.0,
     "slo_pass_rate": 0.0,
+    "prefix_hits": 1211
+  },
+  {
+    "policy": "chunked + Triton + CUDA Graphs",
+    "hardware": "NVIDIA L4 · Qwen2.5-3B BF16 (2 QPS, B16=28.88ms)",
+    "short_ttft_p95_ms": 153.0,
+    "max_step_ms": 28.88,
+    "max_server_itl_ms": 40.15,
+    "output_tok_s": 123.95,
+    "goodput_req_s": 2.0,
+    "slo_pass_rate": 1.0,
+    "prefix_hits": 1211
+  },
+  {
+    "policy": "vLLM V1 (matched baseline)",
+    "hardware": "NVIDIA L4 · Qwen2.5-3B BF16 (2 QPS, B16=28.11ms)",
+    "short_ttft_p95_ms": 88.0,
+    "max_step_ms": 28.11,
+    "max_server_itl_ms": 26.42,
+    "output_tok_s": 131.41,
+    "goodput_req_s": 2.0,
+    "slo_pass_rate": 1.0,
     "prefix_hits": 1211
   }
 ]
