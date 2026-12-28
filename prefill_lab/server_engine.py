@@ -59,6 +59,7 @@ def create_engine_app(
                 block_size=block_size,
                 dtype=os.getenv("PREFILL_LAB_DTYPE", "bfloat16"),
             )
+            runner.capture_decode_graphs(config.max_num_seqs)
         else:
             runner = MockBatchRunner(
                 model_id=model_id,

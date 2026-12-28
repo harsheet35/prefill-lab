@@ -1,0 +1,45 @@
+{
+  "model": "Qwen/Qwen2.5-3B-Instruct",
+  "revision": "aa8e72537993ba99e69dfaafa59ed015b17504d1",
+  "custom": {
+    "PREFILL_LAB_BACKEND": "hf",
+    "PREFILL_LAB_MODEL": "/root/.cache/huggingface/hub/models--Qwen--Qwen2.5-3B-Instruct/snapshots/aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "PREFILL_LAB_DTYPE": "bfloat16",
+    "PREFILL_LAB_POLICY": "chunked",
+    "PREFILL_LAB_MAX_SEQS": "16",
+    "PREFILL_LAB_MAX_BATCHED_TOKENS": "256",
+    "PREFILL_LAB_KV_BLOCKS": "1024",
+    "PREFILL_LAB_BLOCK_SIZE": "16",
+    "PREFILL_LAB_PREFIX_CACHE": "1"
+  },
+  "servers": {
+    "prefill_lab": [
+      "/tmp/prefill-jxqt9ux0/env/bin/python",
+      "-m",
+      "uvicorn",
+      "prefill_lab.server_engine:create_engine_app",
+      "--factory"
+    ],
+    "vllm_v1": [
+      "/tmp/prefill-jxqt9ux0/env/bin/vllm",
+      "serve",
+      "/root/.cache/huggingface/hub/models--Qwen--Qwen2.5-3B-Instruct/snapshots/aa8e72537993ba99e69dfaafa59ed015b17504d1",
+      "--dtype",
+      "bfloat16",
+      "--generation-config",
+      "vllm",
+      "--max-model-len",
+      "8192",
+      "--max-num-seqs",
+      "16",
+      "--max-num-batched-tokens",
+      "256",
+      "--block-size",
+      "16",
+      "--num-gpu-blocks-override",
+      "1024",
+      "--enable-prefix-caching",
+      "--enable-chunked-prefill"
+    ]
+  }
+}

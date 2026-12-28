@@ -1,0 +1,138 @@
+diff --git a/prefill_lab/engine.py b/prefill_lab/engine.py
+index a436580..1f4cdff 100644
+--- a/prefill_lab/engine.py
++++ b/prefill_lab/engine.py
+@@ -297,6 +297,27 @@ class HFPagedModelRunner(BaseModelRunner):
+         position_ids = torch.tensor([flat_pos], dtype=torch.long, device=self.device)
+         total_n = len(flat_ids)
+ 
++        from prefill_lab.triton_kernels import HAS_TRITON, paged_decode, paged_kv_write
++
++        # The scheduler places single-token decodes before any prefill chunks.
++        decode_count = 0
++        if HAS_TRITON and input_ids.is_cuda and self.head_dim in (64, 128):
++            for chunk in chunks:
++                if chunk.is_prefill:
++                    break
++                decode_count += 1
++        if decode_count:
++            block_size = self.kv_pool.block_size
++            tables = [c.seq.block_table for c in chunks[:decode_count]]
++            width = max(map(len, tables))
++            table = torch.tensor(
++                [t + [0] * (width - len(t)) for t in tables],
++                device=self.device, dtype=torch.int32,
++            )
++            positions = position_ids[0, :decode_count]
++            blocks = table.gather(1, (positions // block_size).unsqueeze(1)).squeeze(1)
++            slots = positions % block_size
++
+         backbone = self.model.model
+         with torch.inference_mode():
+             hidden = backbone.embed_tokens(input_ids)  # [1, N, hidden]
+@@ -318,7 +339,18 @@ class HFPagedModelRunner(BaseModelRunner):
+                 k = self._apply_rope(k, cos, sin)
+ 
+                 attn_outs: list[Any] = []
+-                for chunk, start_i, end_i in chunk_slices:
++                if decode_count:
++                    pool = self.kv_pool.pool[layer_idx]
++                    paged_kv_write(
++                        k[0, :, :decode_count].transpose(0, 1),
++                        v[0, :, :decode_count].transpose(0, 1),
++                        pool[0], pool[1], blocks, slots,
++                    )
++                    decoded = paged_decode(
++                        q[0, :, :decode_count].transpose(0, 1), pool, table, positions
++                    )
++                    attn_outs.append(decoded.view(1, decode_count, -1))
++                for chunk, start_i, end_i in chunk_slices[decode_count:]:
+                     q_c = q[:, :, start_i:end_i, :]  # [1, H_q, q_len, D]
+                     k_c = k[0, :, start_i:end_i, :]  # [H_kv, q_len, D]
+                     v_c = v[0, :, start_i:end_i, :]
+@@ -361,7 +393,7 @@ class HFPagedModelRunner(BaseModelRunner):
+                     # [1, H_q, q_len, D] -> [1, q_len, H_q * D]
+                     attn_outs.append(out_c.transpose(1, 2).reshape(1, q_len, -1))
+ 
+-                attn_merged = torch.cat(attn_outs, dim=1)
++                attn_merged = attn_outs[0] if len(attn_outs) == 1 else torch.cat(attn_outs, dim=1)
+                 hidden = residual + attn.o_proj(attn_merged)
+ 
+                 residual = hidden
+@@ -384,6 +416,10 @@ class HFPagedModelRunner(BaseModelRunner):
+             selected_hidden = hidden[0, idx_tensor, :]  # [num_emit, hidden]
+             logits = self.model.lm_head(selected_hidden)  # [num_emit, vocab]
+ 
++            if all(c.seq.temperature <= 0.0 for c in emit_chunks):
++                ids = logits.argmax(dim=-1).tolist()
++                return {c.seq.request_id: tok for c, tok in zip(emit_chunks, ids, strict=True)}
++
+             next_tokens: dict[str, int] = {}
+             for row, chunk in enumerate(emit_chunks):
+                 row_logits = logits[row]
+diff --git a/prefill_lab/triton_kernels.py b/prefill_lab/triton_kernels.py
+index 32b9ebf..0331a63 100644
+--- a/prefill_lab/triton_kernels.py
++++ b/prefill_lab/triton_kernels.py
+@@ -32,6 +32,40 @@ except ImportError:
+ 
+ if HAS_TRITON:
+ 
++    @triton.jit
++    def _paged_decode_kernel(
++        Q, K, V, TABLE, POS, OUT,
++        TABLE_STRIDE, HEADS: tl.constexpr, KV_HEADS: tl.constexpr,
++        PAGE: tl.constexpr, D: tl.constexpr, TILE: tl.constexpr,
++    ):
++        row = tl.program_id(0)
++        seq = row // HEADS
++        kv_head = (row % HEADS) // (HEADS // KV_HEADS)
++        length = tl.load(POS + seq) + 1
++        d = tl.arange(0, D)
++        q = tl.load(Q + row * D + d).to(tl.float32)
++        peak = -float("inf")
++        mass = 0.0
++        acc = tl.zeros([D], tl.float32)
++        # Online softmax keeps only one tile of the logical sequence live.
++        for start in range(0, length, TILE):
++            t = start + tl.arange(0, TILE)
++            valid = t < length
++            page = tl.load(TABLE + seq * TABLE_STRIDE + t // PAGE, valid, 0)
++            slot = (page * KV_HEADS + kv_head) * PAGE + t % PAGE
++            offsets = slot[:, None] * D + d[None, :]
++            k = tl.load(K + offsets, valid[:, None], 0.0).to(tl.float32)
++            v = tl.load(V + offsets, valid[:, None], 0.0).to(tl.float32)
++            score = tl.sum(k * q[None, :], 1) * (D ** -0.5)
++            score = tl.where(valid, score, -float("inf"))
++            new_peak = tl.maximum(peak, tl.max(score, 0))
++            adjust = tl.exp(peak - new_peak)
++            weight = tl.exp(score - new_peak)
++            acc = acc * adjust + tl.sum(weight[:, None] * v, 0)
++            mass = mass * adjust + tl.sum(weight, 0)
++            peak = new_peak
++        tl.store(OUT + row * D + d, acc / mass)
++
+     @triton.jit
+     def _paged_kv_write_kernel(
+         k_src_ptr,
+@@ -93,6 +127,20 @@ if HAS_TRITON:
+         tl.store(y_ptr + row_idx * stride_row + col_offs, y, mask=mask)
+ 
+ 
++def paged_decode(q: Any, pool: Any, table: Any, positions: Any) -> Any:
++    """Attend one query per sequence to its paged KV through the current position."""
++    import torch
++
++    batch, heads, dim = q.shape
++    q = q.contiguous()
++    out = torch.empty_like(q)
++    _paged_decode_kernel[(batch * heads,)](
++        q, pool[0], pool[1], table, positions, out, table.stride(0),
++        heads, pool.shape[2], pool.shape[3], dim, 32,
++    )
++    return out
++
++
+ def paged_kv_write_torch(
+     k_src: Any,
+     v_src: Any,

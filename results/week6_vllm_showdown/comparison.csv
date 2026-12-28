@@ -1,0 +1,7 @@
+run,output_tokens,tokens_per_s,short_p95_ms,long_p95_ms,median_tpot_ms,good_requests,good_requests_per_s,usd_per_million_good_tokens
+prefill_lab_r1,1791,47.46,13820.21,10203.77,278.08,0,0.0,
+prefill_lab_r2,1791,48.46,13797.52,9799.46,274.48,0,0.0,
+prefill_lab_r3,1768,49.17,11962.11,9341.67,268.13,0,0.0,
+vllm_v1_r1,1791,131.22,96.03,443.8,26.57,24,1.758,0.953
+vllm_v1_r2,1791,131.4,85.35,87.05,26.5,24,1.761,0.951
+vllm_v1_r3,1791,131.25,87.67,88.99,26.54,24,1.759,0.952

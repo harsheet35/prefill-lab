@@ -225,7 +225,7 @@
   <header>
     <div>
       <h1>prefill-lab · Live Queue &amp; KV-Cache Visualizer</h1>
-      <div class="subtitle">Real engine telemetry showing how Continuous Batching, Chunked Prefill &amp; Paged KV eliminate head-of-line blocking and decode stalls.</div>
+      <div class="subtitle">100% real NVIDIA L4 telemetry (Qwen2.5-3B BF16) — Continuous Batching, Chunked Prefill &amp; Paged KV. <a href="https://github.com/harsheet35/prefill-lab" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;margin-left:6px;">GitHub Repo ↗</a></div>
     </div>
     <div class="controls">
       <span class="status-pill"><span id="statusDot" class="dot replay"></span><span id="statusText" class="mono">Replay ready</span></span>
@@ -644,6 +644,15 @@
       const text = await file.text();
       loadTraceObject(JSON.parse(text), `Local file: ${file.name}`);
     });
+
+    const isLocalHost = ['127.0.0.1', 'localhost'].includes(location.hostname);
+    if (!isLocalHost) {
+      el('wsBtn').title = 'Run server_engine.py locally to connect Live WebSocket';
+      el('wsBtn').textContent = 'Live WS (Local Only)';
+      el('wsBtn').disabled = true;
+      el('wsBtn').style.opacity = '0.45';
+      el('wsBtn').style.cursor = 'not-allowed';
+    }
 
     loadCompareSummary();
     loadTraceUrl(el('traceSelect').value);

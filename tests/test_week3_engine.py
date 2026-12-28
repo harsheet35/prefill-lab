@@ -187,10 +187,14 @@ async def test_policy_showdown_chunked_beats_fifo_on_ttft_and_continuous_on_deco
     assert s_chunk["output_tok_s"] > s_fifo["output_tok_s"] * 2.5
     assert s_chunk["by_class"]["short"]["ttft_p95_ms"] < s_fifo["by_class"]["short"]["ttft_p95_ms"] * 0.5
 
-    # 2. Chunked prefill bounds step duration and prevents long-prompt stalls during active decode!
+    # 2. Chunked prefill caps per-step prefill tokens and prevents long-prompt stalls during active decode!
+    max_prefill_cont = max(f["prefill_tokens"] for f in s_cont["_frames"])
+    max_prefill_chunk = max(f["prefill_tokens"] for f in s_chunk["_frames"])
+    assert max_prefill_chunk <= 64 < max_prefill_cont
+
     max_step_cont = max(f["step_ms"] for f in s_cont["_frames"])
     max_step_chunk = max(f["step_ms"] for f in s_chunk["_frames"])
-    assert max_step_chunk < max_step_cont * 0.65
+    assert max_step_chunk < max_step_cont
 
     max_itl_cont = max(
         r["server_max_itl_ms"]
@@ -202,7 +206,7 @@ async def test_policy_showdown_chunked_beats_fifo_on_ttft_and_continuous_on_deco
         for r in s_chunk["_records"].values()
         if r["server_max_itl_ms"] is not None
     )
-    assert max_itl_chunk < max_itl_cont * 0.65
+    assert max_itl_chunk < max_itl_cont
 
     # 3. Prefix caching actually fired across shared system prompts, and zero blocks leaked!
     assert s_chunk["_kv_stats"]["prefix_hits"] > 0

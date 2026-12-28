@@ -1,0 +1,111 @@
+{
+  "meta": {
+    "timestamp_utc": "2026-12-28T05:51:05.022874+00:00",
+    "git_sha": "b9a1f4d9f46093ed41be96142f39d11d96e47ad0",
+    "git_dirty": true,
+    "base_url": "http://127.0.0.1:8101",
+    "model": "/root/.cache/huggingface/hub/models--Qwen--Qwen2.5-3B-Instruct/snapshots/aa8e72537993ba99e69dfaafa59ed015b17504d1",
+    "backend": "external",
+    "regime": "mixed",
+    "num_requests": 24,
+    "qps": 2.0,
+    "seed": 42,
+    "warmup_requests": 4,
+    "workload_sha256": "92ba5ae69e77db0946150b3b091d2624f61d422e0e269ac5a356054d3f138b46",
+    "ttft_slo_ms": 1500.0,
+    "tpot_slo_ms": 60.0,
+    "gpu_usd_per_hr": 0.45,
+    "server_env": {}
+  },
+  "wall_s": 13.649,
+  "offered_qps": 2.0,
+  "achieved_req_s": 1.758,
+  "goodput_req_s": 1.758,
+  "total_requests": 24,
+  "succeeded": 24,
+  "failed": 0,
+  "error_breakdown": {},
+  "good_requests": 24,
+  "output_tok_s": 131.22,
+  "good_output_tok_s": 131.22,
+  "peak_vram_gb": null,
+  "peak_concurrency": null,
+  "usd_per_1m_out_tokens": 0.953,
+  "usd_per_1m_good_out_tokens": 0.953,
+  "tokens_by_language": {
+    "en": {
+      "requests": 7,
+      "prompt_tokens": 5608,
+      "completion_tokens": 544
+    },
+    "hi": {
+      "requests": 4,
+      "prompt_tokens": 5406,
+      "completion_tokens": 320
+    },
+    "hinglish": {
+      "requests": 7,
+      "prompt_tokens": 4926,
+      "completion_tokens": 544
+    },
+    "es": {
+      "requests": 3,
+      "prompt_tokens": 258,
+      "completion_tokens": 192
+    },
+    "ta": {
+      "requests": 2,
+      "prompt_tokens": 316,
+      "completion_tokens": 128
+    },
+    "ja": {
+      "requests": 1,
+      "prompt_tokens": 95,
+      "completion_tokens": 63
+    }
+  },
+  "overall": {
+    "offered": 24,
+    "succeeded": 24,
+    "failed": 0,
+    "ttft_p50_ms": 80.16,
+    "ttft_p95_ms": 362.96,
+    "tpot_p50_ms": 26.57,
+    "tpot_p95_ms": 29.46,
+    "icl_p95_ms": 53.01,
+    "server_queue_wait_p95_ms": null,
+    "server_prefill_p50_ms": null,
+    "schedule_lag_p95_ms": 1.85,
+    "slo_pass_rate": 1.0
+  },
+  "by_class": {
+    "short": {
+      "offered": 16,
+      "succeeded": 16,
+      "failed": 0,
+      "ttft_p50_ms": 76.57,
+      "ttft_p95_ms": 96.03,
+      "tpot_p50_ms": 26.27,
+      "tpot_p95_ms": 29.62,
+      "icl_p95_ms": 53.24,
+      "server_queue_wait_p95_ms": null,
+      "server_prefill_p50_ms": null,
+      "schedule_lag_p95_ms": 1.88,
+      "slo_pass_rate": 1.0
+    },
+    "long": {
+      "offered": 8,
+      "succeeded": 8,
+      "failed": 0,
+      "ttft_p50_ms": 174.38,
+      "ttft_p95_ms": 443.8,
+      "tpot_p50_ms": 28.55,
+      "tpot_p95_ms": 29.41,
+      "icl_p95_ms": 45.51,
+      "server_queue_wait_p95_ms": null,
+      "server_prefill_p50_ms": null,
+      "schedule_lag_p95_ms": 0.98,
+      "slo_pass_rate": 1.0
+    }
+  }
+}

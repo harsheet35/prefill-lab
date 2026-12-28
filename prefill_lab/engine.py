@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import platform
 import time
 from collections import deque
@@ -187,6 +188,16 @@ class MockBatchRunner(BaseModelRunner):
         }
 
 
+@dataclass
+class _DecodeGraph:
+    graph: Any
+    input_ids: Any
+    positions: Any
+    table: Any
+    indices: Any
+    logits: Any
+
+
 class HFPagedModelRunner(BaseModelRunner):
     """Real single-GPU batched PyTorch runner backed by pre-allocated TensorPagedKVCache.
 
@@ -242,7 +253,45 @@ class HFPagedModelRunner(BaseModelRunner):
             dtype=torch_dtype,
             device=self.device,
         )
+        self._decode_graphs: dict[int, _DecodeGraph] = {}
+        self.graph_replays = 0
         self.reset_peak_memory()
+
+    def capture_decode_graphs(self, max_seqs: int) -> None:
+        """Capture once before admission. Warmup writes to the unused KV pool."""
+        from prefill_lab.triton_kernels import HAS_TRITON
+
+        torch = self._torch
+        if not (self.kv_pool.pool.is_cuda and HAS_TRITON and self.head_dim in (64, 128)):
+            return
+        with torch.cuda.device(self.device), torch.inference_mode():
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            # Exact sizes avoid dummy rows writing into live KV pages.
+            for batch in range(1, min(max_seqs, self.kv_pool.num_blocks, 16) + 1):
+                try:
+                    with torch.cuda.stream(stream):
+                        ids = torch.zeros((1, batch), dtype=torch.long, device=self.device)
+                        pos = torch.zeros_like(ids)
+                        table = torch.zeros(
+                            (batch, self.kv_pool.num_blocks), dtype=torch.int32, device=self.device
+                        )
+                        indices = torch.arange(batch, device=self.device)
+                        table[:, 0] = indices
+                        self._forward_logits(ids, pos, table, [], indices)
+                        graph = torch.cuda.CUDAGraph()
+                        with torch.cuda.graph(graph, stream=stream):
+                            logits = self._forward_logits(ids, pos, table, [], indices)
+                        self._decode_graphs[batch] = _DecodeGraph(
+                            graph, ids, pos, table, indices, logits
+                        )
+                except RuntimeError:
+                    logging.getLogger(__name__).warning(
+                        "CUDA graph capture failed at batch %d; using eager for uncaptured sizes",
+                        batch, exc_info=True,
+                    )
+                    break
+            stream.synchronize()
 
     def _format_prompt(self, messages: list[dict[str, str]]) -> str:
         if hasattr(self.tokenizer, "apply_chat_template") and self.tokenizer.chat_template:
@@ -295,7 +344,75 @@ class HFPagedModelRunner(BaseModelRunner):
 
         input_ids = torch.tensor([flat_ids], dtype=torch.long, device=self.device)
         position_ids = torch.tensor([flat_pos], dtype=torch.long, device=self.device)
-        total_n = len(flat_ids)
+        from prefill_lab.triton_kernels import HAS_TRITON
+
+        table = None
+        # The scheduler places single-token decodes before any prefill chunks.
+        decode_count = 0
+        if HAS_TRITON and input_ids.is_cuda and self.head_dim in (64, 128):
+            for chunk in chunks:
+                if chunk.is_prefill:
+                    break
+                decode_count += 1
+        if decode_count:
+            tables = [c.seq.block_table for c in chunks[:decode_count]]
+            width = max(map(len, tables))
+            table = torch.tensor(
+                [t + [0] * (width - len(t)) for t in tables],
+                device=self.device, dtype=torch.int32,
+            )
+
+        emit_chunks = [c for c in chunks if c.emits_next_token]
+        with torch.inference_mode():
+            state = self._decode_graphs.get(decode_count)
+            if (
+                state is not None and table is not None
+                and decode_count == len(chunks) and table.size(1) <= state.table.size(1)
+            ):
+                state.input_ids.copy_(input_ids)
+                state.positions.copy_(position_ids)
+                # The kernel masks every slot past the current position.
+                state.table[:, :table.size(1)].copy_(table)
+                state.graph.replay()
+                self.graph_replays += 1
+                logits = state.logits
+            else:
+                emit = [end - 1 for c, _, end in chunk_slices if c.emits_next_token]
+                indices = torch.tensor(emit, dtype=torch.long, device=self.device) if emit else None
+                logits = self._forward_logits(input_ids, position_ids, table, chunk_slices, indices)
+                if logits is None:
+                    return {}
+
+            if all(c.seq.temperature <= 0.0 for c in emit_chunks):
+                ids = logits.argmax(dim=-1).tolist()
+                return {c.seq.request_id: tok for c, tok in zip(emit_chunks, ids, strict=True)}
+
+            next_tokens: dict[str, int] = {}
+            for row, chunk in enumerate(emit_chunks):
+                row_logits = logits[row]
+                if chunk.seq.temperature <= 0.0:
+                    tok_id = int(torch.argmax(row_logits).item())
+                else:
+                    probs = f_nn.softmax(row_logits / chunk.seq.temperature, dim=-1)
+                    tok_id = int(torch.multinomial(probs, num_samples=1).item())
+                next_tokens[chunk.seq.request_id] = tok_id
+            return next_tokens
+
+    def _forward_logits(
+        self, input_ids: Any, position_ids: Any, table: Any,
+        chunk_slices: list[tuple[ScheduledTokenChunk, int, int]], indices: Any,
+    ) -> Any:
+        from prefill_lab.triton_kernels import paged_decode, paged_kv_write
+
+        torch = self._torch
+        f_nn = torch.nn.functional
+        total_n = input_ids.size(1)
+        decode_count = 0 if table is None else table.size(0)
+        if decode_count:
+            block_size = self.kv_pool.block_size
+            positions = position_ids[0, :decode_count]
+            blocks = table.gather(1, (positions // block_size).unsqueeze(1)).squeeze(1)
+            slots = positions % block_size
 
         backbone = self.model.model
         with torch.inference_mode():
@@ -318,7 +435,18 @@ class HFPagedModelRunner(BaseModelRunner):
                 k = self._apply_rope(k, cos, sin)
 
                 attn_outs: list[Any] = []
-                for chunk, start_i, end_i in chunk_slices:
+                if decode_count:
+                    pool = self.kv_pool.pool[layer_idx]
+                    paged_kv_write(
+                        k[0, :, :decode_count].transpose(0, 1),
+                        v[0, :, :decode_count].transpose(0, 1),
+                        pool[0], pool[1], blocks, slots,
+                    )
+                    decoded = paged_decode(
+                        q[0, :, :decode_count].transpose(0, 1), pool, table, positions
+                    )
+                    attn_outs.append(decoded.view(1, decode_count, -1))
+                for chunk, start_i, end_i in chunk_slices[decode_count:]:
                     q_c = q[:, :, start_i:end_i, :]  # [1, H_q, q_len, D]
                     k_c = k[0, :, start_i:end_i, :]  # [H_kv, q_len, D]
                     v_c = v[0, :, start_i:end_i, :]
@@ -361,7 +489,7 @@ class HFPagedModelRunner(BaseModelRunner):
                     # [1, H_q, q_len, D] -> [1, q_len, H_q * D]
                     attn_outs.append(out_c.transpose(1, 2).reshape(1, q_len, -1))
 
-                attn_merged = torch.cat(attn_outs, dim=1)
+                attn_merged = attn_outs[0] if len(attn_outs) == 1 else torch.cat(attn_outs, dim=1)
                 hidden = residual + attn.o_proj(attn_merged)
 
                 residual = hidden
@@ -370,30 +498,9 @@ class HFPagedModelRunner(BaseModelRunner):
             hidden = backbone.norm(hidden)
 
             # Project lm_head ONLY for last-token positions that actually emit a token.
-            emit_indices: list[int] = []
-            emit_chunks: list[ScheduledTokenChunk] = []
-            for chunk, _start_i, end_i in chunk_slices:
-                if chunk.emits_next_token:
-                    emit_indices.append(end_i - 1)
-                    emit_chunks.append(chunk)
-
-            if not emit_indices:
-                return {}
-
-            idx_tensor = torch.tensor(emit_indices, dtype=torch.long, device=self.device)
-            selected_hidden = hidden[0, idx_tensor, :]  # [num_emit, hidden]
-            logits = self.model.lm_head(selected_hidden)  # [num_emit, vocab]
-
-            next_tokens: dict[str, int] = {}
-            for row, chunk in enumerate(emit_chunks):
-                row_logits = logits[row]
-                if chunk.seq.temperature <= 0.0:
-                    tok_id = int(torch.argmax(row_logits).item())
-                else:
-                    probs = f_nn.softmax(row_logits / chunk.seq.temperature, dim=-1)
-                    tok_id = int(torch.multinomial(probs, num_samples=1).item())
-                next_tokens[chunk.seq.request_id] = tok_id
-            return next_tokens
+            if indices is None:
+                return None
+            return self.model.lm_head(hidden[0, indices, :])
 
     async def execute_step(
         self,
@@ -433,6 +540,8 @@ class HFPagedModelRunner(BaseModelRunner):
             "gpu_vram_gb": gpu_vram_gb,
             "dtype": self.dtype_name,
             "attention_backend": "paged_sdpa_packed",
+            "decode_graph_batches": sorted(self._decode_graphs),
+            "decode_graph_replays": self.graph_replays,
             "kv_cache": "preallocated_paged_pool",
             "eos_token_id": self.eos_token_id,
             "chat_template_sha12": chat_tpl_sha,

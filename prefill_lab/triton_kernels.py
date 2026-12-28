@@ -33,6 +33,40 @@ except ImportError:
 if HAS_TRITON:
 
     @triton.jit
+    def _paged_decode_kernel(
+        Q, K, V, TABLE, POS, OUT,
+        TABLE_STRIDE, HEADS: tl.constexpr, KV_HEADS: tl.constexpr,
+        PAGE: tl.constexpr, D: tl.constexpr, TILE: tl.constexpr,
+    ):
+        row = tl.program_id(0)
+        seq = row // HEADS
+        kv_head = (row % HEADS) // (HEADS // KV_HEADS)
+        length = tl.load(POS + seq) + 1
+        d = tl.arange(0, D)
+        q = tl.load(Q + row * D + d).to(tl.float32)
+        peak = -float("inf")
+        mass = 0.0
+        acc = tl.zeros([D], tl.float32)
+        # Online softmax keeps only one tile of the logical sequence live.
+        for start in range(0, length, TILE):
+            t = start + tl.arange(0, TILE)
+            valid = t < length
+            page = tl.load(TABLE + seq * TABLE_STRIDE + t // PAGE, valid, 0)
+            slot = (page * KV_HEADS + kv_head) * PAGE + t % PAGE
+            offsets = slot[:, None] * D + d[None, :]
+            k = tl.load(K + offsets, valid[:, None], 0.0).to(tl.float32)
+            v = tl.load(V + offsets, valid[:, None], 0.0).to(tl.float32)
+            score = tl.sum(k * q[None, :], 1) * (D ** -0.5)
+            score = tl.where(valid, score, -float("inf"))
+            new_peak = tl.maximum(peak, tl.max(score, 0))
+            adjust = tl.exp(peak - new_peak)
+            weight = tl.exp(score - new_peak)
+            acc = acc * adjust + tl.sum(weight[:, None] * v, 0)
+            mass = mass * adjust + tl.sum(weight, 0)
+            peak = new_peak
+        tl.store(OUT + row * D + d, acc / mass)
+
+    @triton.jit
     def _paged_kv_write_kernel(
         k_src_ptr,
         v_src_ptr,
@@ -91,6 +125,20 @@ if HAS_TRITON:
         inv_rms = tl.rsqrt(mean_sq + eps)
         y = x * inv_rms * w
         tl.store(y_ptr + row_idx * stride_row + col_offs, y, mask=mask)
+
+
+def paged_decode(q: Any, pool: Any, table: Any, positions: Any) -> Any:
+    """Attend one query per sequence to its paged KV through the current position."""
+    import torch
+
+    batch, heads, dim = q.shape
+    q = q.contiguous()
+    out = torch.empty_like(q)
+    _paged_decode_kernel[(batch * heads,)](
+        q, pool[0], pool[1], table, positions, out, table.stride(0),
+        heads, pool.shape[2], pool.shape[3], dim, 32,
+    )
+    return out
 
 
 def paged_kv_write_torch(

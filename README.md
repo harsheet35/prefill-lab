@@ -1,6 +1,9 @@
 # prefill-lab
 
-A single-GPU LLM serving engine built from first principles, paired with a **live browser Queue & KV-Cache Visualizer**, custom **Triton kernels**, and reproducible benchmarks against **vLLM V1**.
+A single-GPU LLM serving engine built from first principles, paired with a [**live browser Queue & KV-Cache Visualizer**](https://harsheet35.github.io/prefill-lab/), custom **Triton PagedAttention & CUDA Graph replay**, and matched benchmarks against **vLLM V1** on an NVIDIA L4.
+
+- **Live interactive visualizer (100% real L4 traces, $0 GPU needed):** https://harsheet35.github.io/prefill-lab/
+- **Headline result (Qwen2.5-3B BF16, NVIDIA L4):** Batch-16 decode latency dropped **`279.93 ms → 40.79 ms`** (batched Triton PagedAttention) **`→ 28.88 ms`** (CUDA Graph replay) — closing **94.0%** of the gap to **vLLM V1 (`28.11 ms`)** while hitting **72/72** SLO passes at 2 req/s.
 
 ## Core Question
 
@@ -34,8 +37,22 @@ Full reports & raw CSVs: [`results/week2_l4_report.md`](results/week2_l4_report.
 | **Week 4 `hf-paged:chunked` (`budget=256`)** | **`487.6–638.6 ms`** *(89x ↓)* | **`42.4–43.4`** *(2.4x ↑)* | **`197`** *(6.2x ↓)* | Lowers max ITL spike (`294.1 ms`); **hurts solo `B=1` 2,558-tok Hindi prefill 2.04x** (`346ms → 706ms`) |
 | **Week 5 Custom Triton Kernels** | — | — | — | `fused_rmsnorm` **`2.28–2.66x`** faster (`max_diff=0.0`); `paged_kv_write` **`1.19–1.36x`** faster (`bit_exact=True`) |
 
-### Where Our Custom Engine Still Loses (Honest Gap to vLLM V1)
-- **Batch decode TPOT (`204–212 ms` at `B≈8–10`):** Our pure-Python `gather_kv()` loop inside 36 layers dispatches `~360` sequential attention/gather ops per step. **vLLM V1** eliminates this with FlashInfer/FlashAttention direct PagedAttention kernels (zero gather copy), bucketed CUDA Graphs, and a ZeroMQ multiprocess EngineCore.
+### CUDA Graph replay on L4
+
+At batch 16, a decode step took **40.94 ms** with eager Triton, **28.88 ms** with CUDA Graphs and **28.11 ms** with vLLM V1. Replay matched eager Triton exactly on 1,320 controlled logit comparisons. Under HTTP load it closed **36%** of the throughput gap at 2 requests/s and **18%** at 8 requests/s. Mixed prefill and decode steps still run eagerly.
+
+[Profiles, latency targets and serving traces](results/graphs_l4_report.md)
+
+### Earlier batched decode vs vLLM V1 on L4
+
+At **2 requests/s**, batched Triton decode raised Prefill Lab throughput from **47.67 to 119.55 output tokens/s**. vLLM reached **131.26**. The optimized engine met both latency targets on 71/72 requests. vLLM passed 72/72.
+
+At batch 16, decode step time fell from 279.93 to 40.79 ms. The Triton kernel changes BF16 reduction order. It matched 764 of 768 greedy choices on mixed prompts with identical histories. The PyTorch alternative matched every checked logit but missed the decode latency target.
+
+[Decode profiles, controlled comparisons and numerical checks](results/decode_l4_report.md) · [Earlier baseline](results/week6_l4_report.md)
+
+### Earlier correctness and workload checks
+
 - **Greedy parity (`verify_parity.py` on L4):** **32/32 exact match** on unchunked short & long (with 64-token prefix cache hit) and **31/32** when concurrently chunk-packed (classic BF16 1-ULP cuBLAS reduction flip at token #31).
 - **Multilingual BPE fertility:** 2 Hindi prompts expanded to **`5,116`** real tokens (~1.4x target), directly amplifying prefill stalls on Indic traffic.
 
@@ -64,7 +81,7 @@ uv run uvicorn prefill_lab.server_engine:create_engine_app --factory --port 8000
 |---|---|---|
 | [`notebooks/01_week1_colab_baseline.ipynb`](notebooks/01_week1_colab_baseline.ipynb) | Isolated `torch.profiler` + `nsys` trace, greedy reference token IDs, 3x naive FIFO sweeps | L4 (~0.41 units) |
 | [`notebooks/02_week4_paged_engine_l4.ipynb`](notebooks/02_week4_paged_engine_l4.ipynb) | Bit-for-bit greedy parity (`verify_parity.py`), matched `fifo` vs `continuous` vs `chunked` sweeps, solo-long tradeoff, real L4 visualizer traces | L4 (~0.6 units) |
-| [`notebooks/03_week5_6_triton_and_vllm_v1.ipynb`](notebooks/03_week5_6_triton_and_vllm_v1.ipynb) | Triton `fused_rmsnorm` + `paged_kv_write` CUDA-Event micro-benchmark & matched head-to-head vs **vLLM V1** | L4 / A100 |
+| [`notebooks/03_week5_6_triton_and_vllm_v1.ipynb`](notebooks/03_week5_6_triton_and_vllm_v1.ipynb) | Triton `fused_rmsnorm` + `paged_kv_write` CUDA-Event micro-benchmark & matched head-to-head vs **vLLM V1** | L4 |
 
 ---
 
